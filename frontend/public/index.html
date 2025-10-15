@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>E-Commerce Software Store</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://js.stripe.com/v3/"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .product-card { transition: transform 0.2s; }
+        .product-card:hover { transform: translateY(-5px); }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <!-- Header -->
+    <header class="bg-white shadow-md">
+        <div class="container mx-auto px-4 py-4 flex justify-between items-center">
+            <h1 class="text-2xl font-bold text-blue-600">Software Store</h1>
+            <button type="button" id="cartBtn" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center gap-2">
+                <span>Cart</span>
+                <span id="cartCount" class="bg-white text-blue-600 px-2 py-1 rounded-full text-sm">0</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-4 py-8">
+        <!-- Hero Section -->
+        <section class="text-center mb-12">
+            <h2 class="text-4xl font-bold text-gray-800 mb-4">Welcome to Software Store</h2>
+            <p class="text-xl text-gray-600 mb-6">Discover and purchase premium software solutions</p>
+            <button type="button" onclick="scrollToProducts()" class="bg-blue-600 text-white px-8 py-3 rounded-lg hover:bg-blue-700 text-lg">Browse Products</button>
+        </section>
+
+        <!-- Products Section -->
+        <section id="products" class="mb-12">
+            <h3 class="text-3xl font-bold text-gray-800 mb-8 text-center">Featured Products</h3>
+            <div id="productsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                <!-- Products will be loaded here -->
+            </div>
+        </section>
+
+        <!-- Newsletter -->
+        <section class="bg-blue-600 text-white rounded-lg p-8 text-center">
+            <h3 class="text-2xl font-bold mb-4">Stay Updated</h3>
+            <p class="mb-6">Subscribe to get the latest software updates and offers</p>
+            <div class="flex flex-col sm:flex-row gap-4 justify-center max-w-md mx-auto">
+                <input type="email" id="emailInput" placeholder="Enter your email" class="flex-1 px-4 py-2 rounded-lg text-gray-800">
+                <button type="button" id="subscribeBtn" class="bg-white text-blue-600 px-6 py-2 rounded-lg hover:bg-gray-100 font-semibold">Subscribe</button>
+            </div>
+        </section>
+    </main>
+
+    <!-- Cart Modal -->
+    <div id="cartModal" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-lg p-6 w-full max-w-md mx-4">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold">Shopping Cart</h3>
+                <button type="button" id="closeCart" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
+            </div>
+            <div id="cartItems" class="space-y-4 mb-4 max-h-96 overflow-y-auto">
+                <!-- Cart items will be loaded here -->
+            </div>
+            <div class="border-t pt-4">
+                <div class="flex justify-between items-center mb-4">
+                    <span class="text-lg font-semibold">Total:</span>
+                    <span id="cartTotal" class="text-lg font-bold text-blue-600">₹0</span>
+                </div>
+                <button type="button" id="checkoutBtn" class="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 font-semibold">Proceed to Checkout</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Payment Modal -->
+    <div id="paymentModal" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-lg p-6 w-full max-w-md mx-4">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold">Complete Payment</h3>
+                <button type="button" id="closePayment" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
+            </div>
+            <div id="paymentForm">
+                <div id="card-element" class="mb-4 p-4 border rounded-lg"></div>
+                <button type="button" id="payBtn" class="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 font-semibold disabled:opacity-50" disabled>Pay Now</button>
+            </div>
+            <div id="paymentSuccess" class="hidden text-center">
+                <div class="text-green-600 text-2xl mb-2">✓</div>
+                <p class="text-green-600 font-semibold">Payment Successful!</p>
+                <p class="text-gray-600 mt-2">Your order has been placed.</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Global variables
+        let products = [];
+        let cart = [];
+        let stripe = null;
+        let elements = null;
+        let paymentIntentId = null;
+
+        // Utility functions
+        function formatINR(amount) {
+            return new Intl.NumberFormat('en-IN', {
+                style: 'currency',
+                currency: 'INR'
+            }).format(amount);
+        }
+
+        function updateCartUI() {
+            const cartItems = document.getElementById('cartItems');
+            const cartTotal = document.getElementById('cartTotal');
+            const cartCount = document.getElementById('cartCount');
+
+            cartItems.innerHTML = '';
+            let total = 0;
+
+            cart.forEach(item => {
+                total += item.price * item.qty;
+                const row = document.createElement('div');
+                row.className = 'flex justify-between items-center';
+                row.innerHTML = `
+                    <div class="flex-1">
+                        <div class="font-semibold">${item.name}</div>
+                        <div class="text-sm text-gray-600">${formatINR(item.price)} · qty: ${item.qty}</div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button data-id="${item.id}" class="dec text-sm px-2 py-1 rounded border hover:bg-gray-100">-</button>
+                        <button data-id="${item.id}" class="inc text-sm px-2 py-1 rounded border hover:bg-gray-100">+</button>
+                        <button data-id="${item.id}" class="rm text-sm px-2 py-1 rounded border text-red-600 hover:bg-red-50">Remove</button>
+                    </div>
+                `;
+                cartItems.appendChild(row);
+            });
+
+            cartTotal.textContent = formatINR(total);
+            cartCount.textContent = cart.length;
+
+            // Attach event listeners for cart buttons
+            document.querySelectorAll('.inc').forEach(btn => {
+                btn.onclick = () => {
+                    const id = btn.getAttribute('data-id');
+                    const item = cart.find(x => x.id === id);
+                    if (item) {
+                        item.qty++;
+                        updateCartUI();
+                    }
+                };
+            });
+
+            document.querySelectorAll('.dec').forEach(btn => {
+                btn.onclick = () => {
+                    const id = btn.getAttribute('data-id');
+                    const item = cart.find(x => x.id === id);
+                    if (item) {
+                        item.qty = Math.max(1, item.qty - 1);
+                        updateCartUI();
+                    }
+                };
+            });
+
+            document.querySelectorAll('.rm').forEach(btn => {
+                btn.onclick = () => {
+                    const id = btn.getAttribute('data-id');
+                    const index = cart.findIndex(x => x.id === id);
+                    if (index > -1) {
+                        cart.splice(index, 1);
+                        updateCartUI();
+                    }
+                };
+            });
+        }
+
+        function addToCart(id, name, price) {
+            const existing = cart.find(x => x.id === id);
+            if (existing) {
+                existing.qty++;
+            } else {
+                cart.push({ id, name, price: Number(price), qty: 1 });
+            }
+            updateCartUI();
+        }
+
+        function loadProducts() {
+            fetch('http://localhost:5000/api/products')
+                .then(response => response.json())
+                .then(data => {
+                    products = data;
+                    displayProducts(data);
+                })
+                .catch(error => {
+                    console.error('Error loading products:', error);
+                    // Fallback products if API fails
+                    const fallbackProducts = [
+                        { _id: '1', name: 'ProDesign Studio', description: 'Professional graphic design software', price: 79.99, category: 'design', image: 'https://images.unsplash.com/photo-1561070791-2526d30994b5?w=400&h=300&fit=crop' },
+                        { _id: '2', name: 'CodeMaster IDE', description: 'Advanced development environment', price: 99.99, category: 'development', image: 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=400&h=300&fit=crop' },
+                        { _id: '3', name: 'SecureVault Pro', description: 'Password manager and security suite', price: 49.99, category: 'security', image: 'https://images.unsplash.com/photo-1563986768609-322da13575f3?w=400&h=300&fit=crop' }
+                    ];
+                    displayProducts(fallbackProducts);
+                });
+        }
+
+        function displayProducts(products) {
+            const productsGrid = document.getElementById('productsGrid');
+            productsGrid.innerHTML = '';
+
+            products.forEach(product => {
+                const productCard = document.createElement('div');
+                productCard.className = 'product-card bg-white rounded-lg shadow-md overflow-hidden';
+                productCard.innerHTML = `
+                    <img src="${product.image}" alt="${product.name}" class="w-full h-48 object-cover">
+                    <div class="p-6">
+                        <h4 class="text-xl font-semibold mb-2">${product.name}</h4>
+                        <p class="text-gray-600 mb-4">${product.description}</p>
+                        <div class="flex justify-between items-center">
+                            <span class="text-2xl font-bold text-blue-600">${formatINR(product.price)}</span>
+                            <button data-id="${product._id}" data-name="${product.name}" data-price="${product.price}"
+                                    class="btn-add bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
+                                Add to Cart
+                            </button>
+                        </div>
+                    </div>
+                `;
+                productsGrid.appendChild(productCard);
+            });
+
+            // Attach event listeners for add to cart buttons
+            document.querySelectorAll('.btn-add').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const id = btn.getAttribute('data-id');
+                    const name = btn.getAttribute('data-name');
+                    const price = btn.getAttribute('data-price');
+                    addToCart(id, name, price);
+                });
+            });
+        }
+
+        function scrollToProducts() {
+            document.getElementById('products').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        // Initialize Stripe
+        function initStripe() {
+            stripe = Stripe('pk_test_your_stripe_publishable_key_here'); // Replace with your publishable key
+            elements = stripe.elements();
+            const cardElement = elements.create('card');
+            cardElement.mount('#card-element');
+            cardElement.on('change', function(event) {
+                const payBtn = document.getElementById('payBtn');
+                if (event.complete) {
+                    payBtn.disabled = false;
+                } else if (event.error) {
+                    payBtn.disabled = true;
+                }
+            });
+        }
+
+        async function createPaymentIntent() {
+            const total = cart.reduce((s, i) => s + i.qty * i.price, 0);
+            try {
+                const response = await fetch('http://localhost:5000/api/payment/create-payment-intent', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        // Add auth token if available
+                    },
+                    body: JSON.stringify({ amount: total })
+                });
+                const data = await response.json();
+                return data.clientSecret;
+            } catch (error) {
+                console.error('Error creating payment intent:', error);
+                return null;
+            }
+        }
+
+        async function confirmPayment() {
+            try {
+                const response = await fetch('http://localhost:5000/api/payment/confirm-payment', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        // Add auth token if available
+                    },
+                    body: JSON.stringify({
+                        paymentIntentId,
+                        items: cart,
+                        totalAmount: cart.reduce((s, i) => s + i.qty * i.price, 0)
+                    })
+                });
+                const data = await response.json();
+                return data;
+            } catch (error) {
+                console.error('Error confirming payment:', error);
+                return null;
+            }
+        }
+
+        // Event listeners
+        document.getElementById('cartBtn').addEventListener('click', () => {
+            document.getElementById('cartModal').classList.remove('hidden');
+            document.getElementById('cartModal').classList.add('flex');
+        });
+
+        document.getElementById('closeCart').addEventListener('click', () => {
+            document.getElementById('cartModal').classList.add('hidden');
+            document.getElementById('cartModal').classList.remove('flex');
+        });
+
+        document.getElementById('checkoutBtn').addEventListener('click', async () => {
+            if (cart.length === 0) {
+                alert('Cart is empty');
+                return;
+            }
+
+            // Close cart modal and open payment modal
+            document.getElementById('cartModal').classList.add('hidden');
+            document.getElementById('cartModal').classList.remove('flex');
+            document.getElementById('paymentModal').classList.remove('hidden');
+            document.getElementById('paymentModal').classList.add('flex');
+
+            // Initialize Stripe if not already done
+            if (!stripe) {
+                initStripe();
+            }
+
+            // Create payment intent
+            const clientSecret = await createPaymentIntent();
+            if (clientSecret) {
+                const appearance = { theme: 'stripe' };
+                elements = stripe.elements({ appearance, clientSecret });
+                const cardElement = elements.create('payment');
+                cardElement.mount('#card-element');
+            }
+        });
+
+        document.getElementById('subscribeBtn').addEventListener('click', () => {
+            const email = document.getElementById('emailInput').value;
+            if (!email) {
+                alert('Please enter your email');
+                return;
+            }
+            alert('Thank you for subscribing: ' + email);
+            document.getElementById('emailInput').value = '';
+        });
+
+        document.getElementById('closePayment').addEventListener('click', () => {
+            document.getElementById('paymentModal').classList.add('hidden');
+            document.getElementById('paymentModal').classList.remove('flex');
+        });
+
+        document.getElementById('payBtn').addEventListener('click', async () => {
+            const payBtn = document.getElementById('payBtn');
+            payBtn.disabled = true;
+            payBtn.textContent = 'Processing...';
+
+            try {
+                const { error } = await stripe.confirmPayment({
+                    elements,
+                    confirmParams: {
+                        return_url: window.location.origin + '/success',
+                    },
+                });
+
+                if (error) {
+                    alert('Payment failed: ' + error.message);
+                    payBtn.disabled = false;
+                    payBtn.textContent = 'Pay Now';
+                } else {
+                    // Payment succeeded
+                    document.getElementById('paymentForm').classList.add('hidden');
+                    document.getElementById('paymentSuccess').classList.remove('hidden');
+                    cart = []; // Clear cart
+                    updateCartUI();
+                    setTimeout(() => {
+                        document.getElementById('paymentModal').classList.add('hidden');
+                        document.getElementById('paymentModal').classList.remove('flex');
+                        document.getElementById('paymentForm').classList.remove('hidden');
+                        document.getElementById('paymentSuccess').classList.add('hidden');
+                        payBtn.disabled = false;
+                        payBtn.textContent = 'Pay Now';
+                    }, 3000);
+                }
+            } catch (error) {
+                console.error('Payment error:', error);
+                alert('An error occurred during payment.');
+                payBtn.disabled = false;
+                payBtn.textContent = 'Pay Now';
+            }
+        });
+
+        // Initialize
+        loadProducts();
+    </script>
+</body>
+</html>
